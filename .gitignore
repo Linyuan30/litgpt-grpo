@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# 模型权重、训练数据、训练产物体积大，不纳入版本库
+checkpoints/
+data/
+out/
+
+# 编辑器/系统
+.DS_Store

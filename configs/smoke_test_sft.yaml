@@ -1,0 +1,60 @@
+# v0 冒烟测试配置（SFT 冷启动版）：用主线项目已经训好的 SFT 冷启动权重
+# （models/sft_coldstart/qwen3-0.6b/global_step_42）替代 Base 模型，验证：
+#   1. 全链路（rollout -> reward -> advantage -> loss -> backward）依然跑通
+#   2. reward 分布应显著优于 configs/smoke_test.yaml（Base 模型版本），
+#      因为 SFT 后模型已经具备稳定输出 <answer> 标签的能力（主线实验记录：
+#      GSM8K pass@1 38.9%，has_answer_rate 94.4%，见 train/docs/实验结果.md 实验②）
+#
+# 用法：
+#   PYTHONPATH=.:../litgpt python -m litgpt_grpo.grpo --config configs/smoke_test_sft.yaml
+#
+# 前置条件（首次运行前，checkpoint 转换需要显式指定 model_name，
+# 因为目录名 global_step_42 不是 litgpt 认识的官方模型名）：
+#   cp -r ../models/sft_coldstart/qwen3-0.6b/global_step_42 checkpoints/sft_coldstart_qwen3-0.6b
+#   python -c "from pathlib import Path; from litgpt.scripts.convert_hf_checkpoint import convert_hf_checkpoint; \
+#     convert_hf_checkpoint(Path('checkpoints/sft_coldstart_qwen3-0.6b'), model_name='Qwen3-0.6B', dtype='bfloat16')"
+#
+# 已验证结果（2026-08-07，单卡，5 steps）：
+#   step 1 | reward:  0.0375 | kl: 0.000000 | resp_len: 134.8
+#   step 2 | reward:  0.5250 | kl: 0.001098 | resp_len: 137.8
+#   step 3 | reward: -0.0875 | kl: 0.001151 | resp_len: 159.8
+#   step 4 | reward:  0.4000 | kl: 0.001348 | resp_len:  92.4
+#   step 5 | reward:  0.4000 | kl: 0.001657 | resp_len: 154.8
+# 相比 configs/smoke_test.yaml（Base 模型，reward 恒为 -1）有质的提升：
+#   - reward 有正有负、真实反映组内解题正确率的波动，advantage 信号不再恒为 0
+#   - KL 从第 2 步起随训练单调增长（0.0011 -> 0.0017），符合"策略逐渐偏离参考模型"的预期
+#   - response_length 在 92~160 之间自然波动，未被 max_new_tokens 强制截断
+# 结论：GRPO 训练链路在真实 SFT 初始化下工作正常，v0 阶段目标达成。
+
+checkpoint_dir: checkpoints/sft_coldstart_qwen3-0.6b
+data_path: data/gsm8k_train_poc.parquet
+out_dir: out/smoke_test_sft
+devices: 1
+precision: bf16-true
+
+train:
+  micro_batch_size: 2
+  learning_rate: 1.0e-6
+  max_steps: 5
+  save_interval: 0
+  log_interval: 1
+
+rollout:
+  group_size: 4
+  max_new_tokens: 256 # SFT 模型输出的推理过程比 Base 模型更长，适当放宽上限
+  temperature: 1.0
+  top_k: null
+  top_p: 1.0
+
+advantage:
+  normalize_std: true
+  eps: 1.0e-6
+
+loss:
+  clip_ratio: 0.2
+  kl_coef: 0.001
+  kl_type: low_var_kl
+
+logger_name: csv
+wandb_project: litgpt-grpo
+seed: 1337

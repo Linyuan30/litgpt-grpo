@@ -1,0 +1,36 @@
+# 临时测速配置：用 configs/gsm8k_qwen3_0.6b.yaml 的正式训练超参（micro_batch/group_size/max_new_tokens
+# 完全一致），只把 max_steps 缩到 2，用于实测单卡单步真实耗时，从而估算 v1 全量训练的总时长。
+# 测速完成后即可删除本文件。
+
+checkpoint_dir: checkpoints/sft_coldstart_qwen3-0.6b
+data_path: data/gsm8k_train.parquet
+out_dir: out/_speed_probe
+devices: 1
+precision: bf16-true
+
+train:
+  micro_batch_size: 2
+  learning_rate: 1.0e-6
+  max_steps: 2
+  save_interval: 0
+  log_interval: 1
+
+rollout:
+  group_size: 8
+  max_new_tokens: 512
+  temperature: 1.0
+  top_k: null
+  top_p: 1.0
+
+advantage:
+  normalize_std: true
+  eps: 1.0e-6
+
+loss:
+  clip_ratio: 0.2
+  kl_coef: 0.001
+  kl_type: low_var_kl
+
+logger_name: csv
+wandb_project: litgpt-grpo
+seed: 1337

@@ -1,0 +1,65 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = [
+  "setuptools>=68.2.2",
+  "wheel>=0.41.2",
+]
+
+[project]
+name = "litgpt-grpo"
+version = "0.1.0"
+description = "A from-scratch, single-file GRPO implementation built on top of litgpt. No trl, no verl, no OpenRLHF."
+# README.md / LICENSE 待正式撰写后再补充引用（大纲.md 第4节），
+# 当前先不引用，避免 pip install -e . 因文件缺失而失败。
+requires-python = ">=3.10"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+  # advantage.py 的组内归一化计算依赖 torch tensor 运算，是唯一的核心运行时依赖。
+  "torch>=2.6",
+]
+optional-dependencies.train = [
+  # 真正跑 GRPO 训练（grpo.py/rollout.py）才需要的重依赖，
+  # 单元测试（tests/test_advantage.py、tests/test_reward.py）不需要装这些。
+  "litgpt>=0.5.13",
+  "lightning>=2.6.1",
+  "jsonargparse[signatures]>=4.37",
+  "pyyaml>=6.0",
+]
+optional-dependencies.test = [
+  "pytest>=8.1.1",
+]
+optional-dependencies.vllm = [
+  # v2 可选增强：vLLM 加速 rollout，见 大纲.md 第3节
+  "vllm>=0.6.0",
+]
+urls.homepage = "https://github.com/Lightning-AI/litgpt"
+
+[tool.setuptools]
+packages.find.include = [
+  "litgpt_grpo",
+  "litgpt_grpo.*",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+lint.select = [
+  "E",
+  "F",
+  "I",
+  "W",
+]
+lint.ignore = [
+  "E501",
+]
+
+[tool.pytest]
+ini_options.addopts = [
+  "--strict-markers",
+  "--color=yes",
+]

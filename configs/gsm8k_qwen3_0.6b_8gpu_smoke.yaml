@@ -1,0 +1,53 @@
+# 8卡扩容配置的冒烟测试版本（诊断阶段 v2）：
+# 第一次尝试 micro_batch=4 + max_new_tokens=1024 -> OOM
+# 第二次尝试 micro_batch=1 + max_new_tokens=1024 -> step1 正常(27.84s)，step2 卡死
+#   30 分钟后 NCCL watchdog 超时强杀（out/grpo_v2_8gpu_smoke.log 有完整日志）。
+#   py-spy dump 显示：1个 rank 卡在 metrics 组装（已算完），6个 rank 卡在 DDP._pre_forward，
+#   2个 rank 卡在真实计算（Attention/Linear）内部，怀疑是负载不均或 KV cache 状态在
+#   长 response（1024 token）+ 多卡场景下存在竞态。
+# 本次先退回 max_new_tokens=512（与 v1 单卡验证过的值一致），只改 devices=1->8，
+# 隔离变量：确认问题是否与 "8卡 DDP 本身" 有关，还是与 "max_new_tokens=1024" 有关。
+#
+# 启动方式：
+#   bash scripts/run_grpo.sh configs/gsm8k_qwen3_0.6b_8gpu_smoke.yaml
+
+# ---- 模型 / 数据 ----
+checkpoint_dir: checkpoints/sft_coldstart_qwen3-0.6b-instruct
+data_path: data/gsm8k_train.parquet
+out_dir: out/grpo/gsm8k_qwen3_0.6b_instruct_8gpu_smoke
+
+# ---- 硬件 ----
+devices: 8
+precision: bf16-true
+
+# ---- 训练超参（GRPOTrainArgs）----
+train:
+  micro_batch_size: 1
+  learning_rate: 1.0e-6
+  max_steps: 10             # 先跑 10 步定位问题
+  save_interval: 5
+  log_interval: 1
+
+# ---- Rollout 超参（RolloutConfig）----
+rollout:
+  group_size: 8
+  max_new_tokens: 512       # 退回 v1 验证过的值，隔离变量
+  temperature: 1.0
+  top_k: null
+  top_p: 1.0
+
+# ---- Advantage 超参（GroupAdvantageConfig）----
+advantage:
+  normalize_std: true
+  eps: 1.0e-6
+
+# ---- Loss 超参（GRPOLossConfig）----
+loss:
+  clip_ratio: 0.2
+  kl_coef: 0.001
+  kl_type: low_var_kl
+
+# ---- 日志 ----
+logger_name: csv
+wandb_project: litgpt-grpo
+seed: 1337

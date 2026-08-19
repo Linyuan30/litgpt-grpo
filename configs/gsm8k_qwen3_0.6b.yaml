@@ -1,0 +1,58 @@
+# litgpt-grpo 默认训练配置：Qwen3-0.6B + GSM8K
+#
+# 用法：
+#   PYTHONPATH=.:../litgpt python -m litgpt_grpo.grpo --config configs/gsm8k_qwen3_0.6b.yaml
+# （grpo.py 的 setup() 函数参数与本文件字段一一对应，由 jsonargparse 自动解析）
+#
+# 大纲.md 第5节「关键决策」：
+#   - 基座模型沿用主线 Qwen3-0.6B
+#   - checkpoint_dir 默认指向主线 SFT 冷启动权重（本项目不重复实现 SFT）
+#   - wandb 用独立 project（litgpt-grpo），不与主线 llm-rl-reasoning 混用
+#
+# checkpoint_dir 准备步骤（主线 SFT 权重是 HF 格式，需先转换成 litgpt 格式；
+# 复制到本项目 checkpoints/ 下再转换，避免原地修改主线共享的 models/ 目录）：
+#   cp -r ../models/sft_coldstart/qwen3-0.6b/global_step_42 checkpoints/sft_coldstart_qwen3-0.6b
+#   python -c "from pathlib import Path; from litgpt.scripts.convert_hf_checkpoint import convert_hf_checkpoint; \
+#     convert_hf_checkpoint(Path('checkpoints/sft_coldstart_qwen3-0.6b'), model_name='Qwen3-0.6B', dtype='bfloat16')"
+# data_path 准备步骤：bash scripts/prepare_data.sh ../train
+
+# ---- 模型 / 数据 ----
+checkpoint_dir: checkpoints/sft_coldstart_qwen3-0.6b-instruct
+data_path: data/gsm8k_train.parquet
+out_dir: out/grpo/gsm8k_qwen3_0.6b_instruct
+
+# ---- 硬件 ----
+devices: 1
+precision: bf16-true # 冒烟测试（configs/smoke_test_sft.yaml）已验证该精度下训练链路正常
+
+# ---- 训练超参（GRPOTrainArgs，见 litgpt_grpo/grpo.py）----
+train:
+  micro_batch_size: 1 # GPU 1 单卡：1条 prompt×group_size(8)=8 条序列，训练前向 logits(8,512,152064)≈3GB
+  learning_rate: 1.0e-6 # 远小于 SFT 学习率，因为是在收敛后的 checkpoint 上继续训练
+  max_steps: 400 # micro_batch=1 每步处理 1 条 prompt，400 步总训练量与 4卡×200步相当
+  save_interval: 100
+  log_interval: 1
+
+# ---- Rollout 超参（RolloutConfig，见 litgpt_grpo/rollout.py）----
+rollout:
+  group_size: 8 # GRPO 组内采样数量，核心消融变量之一（大纲.md v2 计划做 4/8/16 对比）
+  max_new_tokens: 512
+  temperature: 1.0 # 必须 > 0，否则组内样本完全相同、advantage 恒为 0
+  top_k: null
+  top_p: 1.0
+
+# ---- Advantage 超参（GroupAdvantageConfig，见 litgpt_grpo/advantage.py）----
+advantage:
+  normalize_std: true
+  eps: 1.0e-6
+
+# ---- Loss 超参（GRPOLossConfig，见 litgpt_grpo/loss.py）----
+loss:
+  clip_ratio: 0.2
+  kl_coef: 0.001
+  kl_type: low_var_kl
+
+# ---- 日志 ----
+logger_name: csv # 验证阶段用 csv，不依赖 wandb
+wandb_project: litgpt-grpo # 独立 project，见 大纲.md 关键决策
+seed: 1337

@@ -1,0 +1,64 @@
+# litgpt-grpo 扩容训练配置：Qwen3-0.6B + GSM8K，8×A100 80GB
+#
+# 与 v1（gsm8k_qwen3_0.6b.yaml）的差异：
+#   devices:            1  →  8        （DDP，每卡完整参数副本，rollout 无跨卡通信开销）
+#   micro_batch_size:   1  →  4        （每步 4 prompt × group_size(8) = 32 条序列并行）
+#   max_new_tokens:   512  →  1024     （匹配 veRL 的 max_response_length，利于 MATH 多步推理）
+#   max_steps:        400  →  2000     （等效训练量 8卡×4batch×2000步=64000 prompt，≈veRL 29696 的 2倍）
+#   save_interval:    100  →  200
+#   logger_name:      csv  →  wandb    （多步训练必须开 wandb 跟踪曲线）
+#   out_dir:          →   out/grpo/gsm8k_qwen3_0.6b_instruct_8gpu
+#
+# 显存估算（单卡 A100 80GB）：
+#   模型参数（bf16）：0.6B × 2B = ~1.2 GB
+#   参考模型（冻结）：~1.2 GB
+#   rollout KV cache（batch=32, seq=512+1024=1536）：~4 GB
+#   policy 前向 logits（32, 1024, 152064, bf16）：~10 GB（仅保留 response 部分）
+#   ref 前向 logits：同上 ~10 GB（立刻释放）
+#   梯度 + 优化器状态：~5 GB
+#   总计：~32 GB，远低于 80 GB 上限，有充足余量
+#
+# 启动方式：
+#   bash scripts/run_grpo.sh configs/gsm8k_qwen3_0.6b_8gpu.yaml
+#   （run_grpo.sh 会读取 devices 字段，自动选择 torchrun --nproc_per_node=8）
+
+# ---- 模型 / 数据 ----
+checkpoint_dir: checkpoints/sft_coldstart_qwen3-0.6b-instruct
+data_path: data/gsm8k_train.parquet
+out_dir: out/grpo/gsm8k_qwen3_0.6b_instruct_8gpu
+
+# ---- 硬件 ----
+devices: 8
+precision: bf16-true
+
+# ---- 训练超参（GRPOTrainArgs）----
+train:
+  micro_batch_size: 4       # 每步 4 prompt × group_size(8) = 32 条序列；v1 是 1
+  learning_rate: 1.0e-6     # 与 v1 保持一致，veRL 同量级
+  max_steps: 2000           # 8卡×4batch×2000步≈64000 prompt；v1 是 400步×1卡×1batch=400 prompt
+  save_interval: 200
+  log_interval: 1
+
+# ---- Rollout 超参（RolloutConfig）----
+rollout:
+  group_size: 8             # 与 veRL rollout.n=8 对齐
+  max_new_tokens: 1024      # v1 是 512；1024 匹配 veRL max_response_length，利于 MATH 多步推理
+  temperature: 1.0
+  top_k: null
+  top_p: 1.0
+
+# ---- Advantage 超参（GroupAdvantageConfig）----
+advantage:
+  normalize_std: true
+  eps: 1.0e-6
+
+# ---- Loss 超参（GRPOLossConfig）----
+loss:
+  clip_ratio: 0.2
+  kl_coef: 0.001
+  kl_type: low_var_kl
+
+# ---- 日志 ----
+logger_name: wandb
+wandb_project: litgpt-grpo
+seed: 1337
