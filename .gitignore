@@ -10,3 +10,4 @@ out/
 
 # 编辑器/系统
 .DS_Store
+.github/
